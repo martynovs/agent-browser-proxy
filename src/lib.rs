@@ -1,5 +1,5 @@
 //! `agent-browser-proxy` (`abp`) library: shares a live local browser with remote
-//! and local AI coding agents over CDP.
+//! and local AI coding agents over CDP / `WebDriver` `BiDi`.
 
 pub mod browser;
 pub mod cli;

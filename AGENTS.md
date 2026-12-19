@@ -1,6 +1,6 @@
 # Working in this repo
 
-`agent-browser-proxy` (`abp`) shares a live local browser (desktop Chrome/Chromium or `terminal-browser`) with remote and local AI coding agents over CDP.
+`agent-browser-proxy` (`abp`) shares a live local browser (desktop Chrome/Chromium, Firefox, or `terminal-browser`) with remote and local AI coding agents over CDP / WebDriver BiDi.
 
 ## Principles
 
@@ -20,15 +20,15 @@
   - `just large-files` — flag any `.rs` file over 30 KB in `src/`
   - `just build` — stripped LTO release binary (`target/release/abp`)
 - **Lints:** `unsafe_code = "deny"`, `missing_docs = "deny"`, `unused = "deny"`, `clippy::pedantic`, plus strict panic/unwrap/slicing/async lints in `Cargo.toml`.
-- **No real Chrome, `terminal-browser`, or SSH in gate tests:** inject fake scripts via `RealRuntime` and mock Axum/WebSocket servers so tests are fast, hermetic, and deterministic.
+- **No real Chrome, Firefox, `terminal-browser`, or SSH in gate tests:** inject fake scripts via `RealRuntime` and mock Axum/WebSocket servers so tests are fast, hermetic, and deterministic.
 
 ## Module structure
 
 - **`src/lib.rs` and every `mod.rs` (including `src/*/tests/mod.rs`) are import-only** (module declarations and re-exports; `src/main.rs` is the exception).
 - **Organize by domain under `src/`:**
-  - `src/cli/` — `clap` argument parsing (`args.rs`) and runtime orchestration (`run.rs`)
-  - `src/browser/` — Chrome (`chrome.rs`) and `terminal-browser` (`terminal.rs`) discovery and arg builders
-  - `src/proxy/` — Axum HTTP + WebSocket CDP proxy (`cdp.rs`) with `Target.createTarget` shim
+  - `src/cli/` — `clap` argument parsing (`args.rs`), runtime dispatch (`run.rs`), desktop browser lifecycle (`desktop.rs`), and `terminal-browser` lifecycle (`tb.rs`)
+  - `src/browser/` — Chrome (`chrome.rs`), Firefox (`firefox.rs`), and `terminal-browser` (`terminal.rs`) discovery and arg builders
+  - `src/proxy/` — Axum HTTP + WebSocket CDP proxy (`cdp.rs`), split-tunnel PAC generator (`pac.rs`), and local SOCKS5 domain-mapping shim (`socks.rs`)
   - `src/net/` — loopback TCP port helpers (`ports.rs`) and minimal HTTP/1.1 client (`http.rs`, zero TLS deps)
   - `src/state/` — OS-independent state directory and per-host session state (`store.rs`)
   - `src/error.rs` — typed `AbpError` enum (`thiserror`)

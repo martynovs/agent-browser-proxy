@@ -46,6 +46,12 @@ impl Runtime for FakeRuntime {
         }
         Box::pin(async { "reused chrome".to_string() })
     }
+    fn reuse_firefox(&self, state: &HostState) -> String {
+        if let Ok(mut g) = self.calls.lock() {
+            g.push(format!("reuse_firefox:{}", state.host));
+        }
+        "reused firefox".to_string()
+    }
     fn reuse_tb(&self, state: &HostState, _url: Option<&str>) -> String {
         if let Ok(mut g) = self.calls.lock() {
             g.push(format!("reuse_tb:{}", state.host));
@@ -58,6 +64,15 @@ impl Runtime for FakeRuntime {
     ) -> Pin<Box<dyn Future<Output = Result<i32>> + Send + 'a>> {
         if let Ok(mut g) = self.calls.lock() {
             g.push(format!("launch_chrome:{}", args.target));
+        }
+        Box::pin(async { Ok(0) })
+    }
+    fn launch_firefox<'a>(
+        &'a self,
+        args: &'a CliArgs,
+    ) -> Pin<Box<dyn Future<Output = Result<i32>> + Send + 'a>> {
+        if let Ok(mut g) = self.calls.lock() {
+            g.push(format!("launch_firefox:{}", args.target));
         }
         Box::pin(async { Ok(0) })
     }
@@ -85,7 +100,7 @@ fn write_exec(dir: &Path, name: &str, script: &str) -> PathBuf {
 fn clap_parses_remote_local_short_flags_and_rejects_bad_input() {
     let a = CliArgs::try_parse_from(["abp", "my-vm"]).expect("remote");
     assert_eq!(a.target, "my-vm");
-    assert_eq!(a.browser, BrowserMode::Tb);
+    assert_eq!(a.browser, BrowserMode::Chrome);
     assert_eq!(a.port, 9222);
 
     let b = CliArgs::try_parse_from([
@@ -93,20 +108,23 @@ fn clap_parses_remote_local_short_flags_and_rejects_bad_input() {
         "local",
         "https://example.com",
         "-b",
-        "chrome",
+        "tb",
         "-p",
         "9223",
     ])
     .expect("local");
     assert_eq!(b.target, "local");
     assert_eq!(b.url.as_deref(), Some("https://example.com"));
-    assert_eq!(b.browser, BrowserMode::Chrome);
+    assert_eq!(b.browser, BrowserMode::Tb);
     assert_eq!(b.port, 9223);
 
     let _ = CliArgs::try_parse_from(["abp"]).expect_err("missing target");
     let _ = CliArgs::try_parse_from(["abp", "my-vm", "--port", "0"]).expect_err("port 0");
     let _ =
-        CliArgs::try_parse_from(["abp", "my-vm", "--browser", "firefox"]).expect_err("bad browser");
+        CliArgs::try_parse_from(["abp", "my-vm", "--browser", "safari"]).expect_err("bad browser");
+
+    let ff = CliArgs::try_parse_from(["abp", "my-vm", "-b", "firefox"]).expect("firefox");
+    assert_eq!(ff.browser, BrowserMode::Firefox);
 }
 
 #[tokio::test]
@@ -122,11 +140,14 @@ async fn run_with_runtime_dispatches_fresh_and_reuse_paths() {
         calls: Mutex::new(Vec::new()),
     };
 
-    let tb_args = CliArgs::try_parse_from(["abp", "vm1"]).expect("args");
+    let tb_args = CliArgs::try_parse_from(["abp", "vm1", "-b", "tb"]).expect("args");
     assert_eq!(run_with_runtime(&tb_args, &rt).await.expect("tb"), 0);
 
-    let ch_args = CliArgs::try_parse_from(["abp", "vm2", "-b", "chrome"]).expect("args");
+    let ch_args = CliArgs::try_parse_from(["abp", "vm2"]).expect("args");
     assert_eq!(run_with_runtime(&ch_args, &rt).await.expect("ch"), 0);
+
+    let ff_args = CliArgs::try_parse_from(["abp", "vm3", "-b", "firefox"]).expect("args");
+    assert_eq!(run_with_runtime(&ff_args, &rt).await.expect("ff"), 0);
 
     write_state(
         &HostState {
@@ -162,14 +183,33 @@ async fn run_with_runtime_dispatches_fresh_and_reuse_paths() {
     .expect("write ch");
     assert_eq!(run_with_runtime(&ch_args, &rt).await.expect("reuse ch"), 0);
 
+    write_state(
+        &HostState {
+            pid: std::process::id(),
+            host: "vm3".to_string(),
+            browser: "firefox".to_string(),
+            local_port: 50003,
+            remote_port: 9222,
+            socks_port: None,
+            browser_key: None,
+            cdp_port: 50003,
+            rex_window_id: None,
+        },
+        dir.path(),
+    )
+    .expect("write ff");
+    assert_eq!(run_with_runtime(&ff_args, &rt).await.expect("reuse ff"), 0);
+
     let calls = rt.calls.lock().expect("lock").clone();
     assert_eq!(
         calls,
         vec![
             "launch_tb:vm1",
             "launch_chrome:vm2",
+            "launch_firefox:vm3",
             "reuse_tb:vm1",
             "reuse_chrome:vm2",
+            "reuse_firefox:vm3",
         ]
     );
 }
@@ -181,7 +221,7 @@ async fn real_runtime_chrome_local_and_reuse_and_port_in_use() {
 
     let fake_focus = write_exec(dir.path(), "fake-open", "#!/bin/sh\nexit 0\n");
     let rt = RealRuntime {
-        focus_chrome_bin: Some(fake_focus),
+        focus_app_bin: Some(fake_focus),
         chrome_bin: Some(fake_chrome),
         state_dir_override: Some(dir.path().to_path_buf()),
         poll_timeout: Duration::from_millis(300),
@@ -205,7 +245,7 @@ async fn real_runtime_chrome_local_and_reuse_and_port_in_use() {
     ])
     .expect("args");
     assert_eq!(run_with_runtime(&args, &rt).await.expect("run"), 0);
-    assert!(!state_path("local", dir.path()).exists());
+    assert!(!state_path("local", port, dir.path()).exists());
 
     // Port already in use returns PortInUse
     let occupied = TcpListener::bind("127.0.0.1:0").await.expect("bind");
@@ -232,6 +272,26 @@ async fn real_runtime_chrome_local_and_reuse_and_port_in_use() {
     };
     let msg = rt.reuse_chrome(&state, Some("https://example.com")).await;
     assert!(msg.contains("already open for local"));
+
+    // Local Firefox launch + reuse_firefox
+    let ff_port = crate::net::get_free_port().expect("ff port");
+    let ff_rt = RealRuntime {
+        focus_app_bin: Some(write_exec(
+            dir.path(),
+            "fake-open-ff",
+            "#!/bin/sh\nexit 0\n",
+        )),
+        firefox_bin: Some(write_exec(dir.path(), "fake-ff", "#!/bin/sh\nexit 0\n")),
+        state_dir_override: Some(dir.path().to_path_buf()),
+        poll_timeout: Duration::from_millis(300),
+        ..RealRuntime::default()
+    };
+    let ff_args =
+        CliArgs::try_parse_from(["abp", "local", "-b", "firefox", "-p", &ff_port.to_string()])
+            .expect("ff args");
+    assert_eq!(run_with_runtime(&ff_args, &ff_rt).await.expect("ff run"), 0);
+    let ff_msg = ff_rt.reuse_firefox(&state);
+    assert!(ff_msg.contains("already open for local (firefox"));
 }
 
 #[tokio::test]
@@ -347,7 +407,7 @@ async fn real_runtime_tb_launch_reuse_and_create_tb_tab() {
     .expect_err("timeout");
 
     // Test make_tb_tab_creator wrapper directly
-    let creator = crate::cli::run::make_tb_tab_creator(
+    let creator = crate::cli::tb::make_tb_tab_creator(
         fake_tb.clone(),
         cdp_port,
         "99-1".to_string(),
@@ -358,9 +418,10 @@ async fn real_runtime_tb_launch_reuse_and_create_tb_tab() {
         .expect_err("no new tab");
 
     // Test remote tb launch + background proxy + ssh tunnel + cleanup
-    let args = CliArgs::try_parse_from(["abp", "my-vm", "https://example.com"]).expect("args");
+    let args =
+        CliArgs::try_parse_from(["abp", "my-vm", "https://example.com", "-b", "tb"]).expect("args");
     assert_eq!(run_with_runtime(&args, &rt).await.expect("tb run"), 0);
-    assert!(!state_path("my-vm", dir.path()).exists());
+    assert!(!state_path("my-vm", 9222, dir.path()).exists());
 
     // Test reuse_tb
     let state = HostState {
@@ -378,4 +439,86 @@ async fn real_runtime_tb_launch_reuse_and_create_tb_tab() {
     assert!(msg.contains("already open for my-vm"));
 
     srv.abort();
+}
+
+#[test]
+fn resolve_desktop_bin_discovers_binaries() {
+    let rt = RealRuntime::default();
+    let _chrome = crate::cli::desktop::resolve_desktop_bin(&rt, false);
+    let _firefox = crate::cli::desktop::resolve_desktop_bin(&rt, true);
+}
+
+#[tokio::test]
+async fn domain_flags_validate_and_launch_socks_shim() {
+    let dir = tempdir().expect("tempdir");
+    let fake_chrome = write_exec(dir.path(), "fake-chrome", "#!/bin/sh\nexit 0\n");
+    let rt = RealRuntime {
+        chrome_bin: Some(fake_chrome),
+        state_dir_override: Some(dir.path().to_path_buf()),
+        ..RealRuntime::default()
+    };
+
+    // --proxy-domain / --map-domain rejected on --browser tb
+    let tb_args = CliArgs::try_parse_from([
+        "abp",
+        "my-vm",
+        "--browser",
+        "tb",
+        "--proxy-domain",
+        "*.internal",
+    ])
+    .expect("tb args");
+    let _ = run_with_runtime(&tb_args, &rt)
+        .await
+        .expect_err("tb rejects proxy-domain");
+
+    // --proxy-domain rejected on local
+    let local_proxy = CliArgs::try_parse_from([
+        "abp",
+        "local",
+        "--browser",
+        "chrome",
+        "--proxy-domain",
+        "*.internal",
+    ])
+    .expect("local proxy args");
+    let _ = run_with_runtime(&local_proxy, &rt)
+        .await
+        .expect_err("local rejects proxy-domain");
+
+    // --map-domain accepted on local chrome (starts and stops local SOCKS5 shim)
+    let free = crate::net::get_free_port().expect("free port");
+    let local_map = CliArgs::try_parse_from([
+        "abp",
+        "local",
+        "--browser",
+        "chrome",
+        "--port",
+        &free.to_string(),
+        "--map-domain",
+        "*.mydev.test",
+    ])
+    .expect("local map args");
+    assert_eq!(local_map.map_domains, vec!["*.mydev.test"]);
+    assert_eq!(
+        run_with_runtime(&local_map, &rt)
+            .await
+            .expect("local map run"),
+        0
+    );
+
+    // Non-existent browser binary fails cleanly on spawn
+    let bad_rt = RealRuntime {
+        chrome_bin: Some(dir.path().join("missing-chrome-bin")),
+        state_dir_override: Some(dir.path().to_path_buf()),
+        ..RealRuntime::default()
+    };
+    let _ = run_with_runtime(&local_map, &bad_rt)
+        .await
+        .expect_err("missing bin spawn fails");
+
+    assert!(crate::cli::desktop::allocate_firefox_rdp(true, false)
+        .await
+        .expect("remote rdp")
+        .is_some());
 }

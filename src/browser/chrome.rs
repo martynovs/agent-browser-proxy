@@ -1,7 +1,7 @@
 //! Desktop Chrome / Chromium discovery and argument construction.
 //!
 //! Launches an isolated per-host Chrome profile with loopback CDP enabled and
-//! optional SSH SOCKS5 + remote DNS flags for headless VM dev servers.
+//! optional split-tunnel PAC routing for headless VM dev servers.
 
 use std::path::{Path, PathBuf};
 
@@ -86,7 +86,7 @@ fn platform_chrome_candidates(os: &str, chrome_path_env: Option<&str>) -> Vec<Pa
 pub fn build_chrome_args(
     profile_dir: &Path,
     local_cdp_port: u16,
-    socks_port: Option<u16>,
+    pac_url: Option<&str>,
     initial_url: Option<&str>,
 ) -> Vec<String> {
     let mut args = vec![
@@ -94,10 +94,9 @@ pub fn build_chrome_args(
         "--remote-debugging-address=127.0.0.1".to_string(),
         format!("--remote-debugging-port={local_cdp_port}"),
     ];
-    if let Some(socks) = socks_port {
-        args.push(format!("--proxy-server=socks5://127.0.0.1:{socks}"));
+    if let Some(pac) = pac_url {
+        args.push(format!("--proxy-pac-url={pac}"));
         args.push("--proxy-bypass-list=<-loopback>".to_string());
-        args.push("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1".to_string());
     }
     args.push("--no-first-run".to_string());
     args.push("--no-default-browser-check".to_string());
@@ -107,14 +106,16 @@ pub fn build_chrome_args(
     args
 }
 
-/// Build `ssh` arguments for the combined SOCKS5 (`-D`) and reverse CDP (`-R`) tunnel.
+/// Build `ssh` arguments for the combined SOCKS5 (`-D`) and reverse CDP (`-R`) tunnel,
+/// plus an optional extra `(remote_port, local_port)` reverse forward (used for Firefox RDP).
 pub fn build_ssh_chrome_args(
     ssh_host: &str,
     socks_port: u16,
     remote_port: u16,
     local_cdp_port: u16,
+    extra_forward: Option<(u16, u16)>,
 ) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "-NT".to_string(),
         "-o".to_string(),
         "ControlMaster=no".to_string(),
@@ -128,6 +129,11 @@ pub fn build_ssh_chrome_args(
         format!("127.0.0.1:{socks_port}"),
         "-R".to_string(),
         format!("127.0.0.1:{remote_port}:127.0.0.1:{local_cdp_port}"),
-        ssh_host.to_string(),
-    ]
+    ];
+    if let Some((r_port, l_port)) = extra_forward {
+        args.push("-R".to_string());
+        args.push(format!("127.0.0.1:{r_port}:127.0.0.1:{l_port}"));
+    }
+    args.push(ssh_host.to_string());
+    args
 }

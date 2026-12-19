@@ -1,10 +1,10 @@
 [package]
 name = "agent-browser-proxy"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/martynovs/agent-browser-proxy"
-description = "Share a live local browser (Chrome or terminal-browser) with remote & local AI coding agents over CDP"
+description = "Share a live local browser (Chrome, Firefox, or terminal-browser) with remote & local AI coding agents over CDP / WebDriver BiDi"
 publish = false
 
 [[bin]]

@@ -46,7 +46,7 @@ pub type TabCreator =
 #[derive(Clone)]
 struct ProxyState {
     upstream_port: u16,
-    create_tab: TabCreator,
+    create_tab: Option<TabCreator>,
 }
 
 /// Running CDP proxy server handle with its bound port and shutdown trigger.
@@ -76,6 +76,22 @@ pub async fn start_proxy(
     port: u16,
     upstream_port: u16,
     create_tab: TabCreator,
+) -> Result<ProxyHandle> {
+    start_proxy_inner(port, upstream_port, Some(create_tab)).await
+}
+
+/// Start a pure pass-through HTTP + WebSocket proxy that rewrites `Host` to `127.0.0.1:<upstream_port>`.
+///
+/// Needed for remote Firefox `WebDriver` `BiDi` tunnels because Firefox's `httpd.js`
+/// rejects WebSocket upgrades whose `Host` port differs from `--remote-debugging-port`.
+pub async fn start_host_rewrite_proxy(port: u16, upstream_port: u16) -> Result<ProxyHandle> {
+    start_proxy_inner(port, upstream_port, None).await
+}
+
+async fn start_proxy_inner(
+    port: u16,
+    upstream_port: u16,
+    create_tab: Option<TabCreator>,
 ) -> Result<ProxyHandle> {
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let bound_port = listener.local_addr()?.port();
@@ -131,11 +147,13 @@ async fn handle_request(
         );
 
     if uri.path() == "/json/new" {
-        let target_url = uri
-            .query()
-            .filter(|q| !q.is_empty())
-            .map_or_else(|| "about:blank".to_string(), percent_decode_query);
-        return handle_json_new(&state, &target_url, &client_host).await;
+        if let Some(ref create_tab) = state.create_tab {
+            let target_url = uri
+                .query()
+                .filter(|q| !q.is_empty())
+                .map_or_else(|| "about:blank".to_string(), percent_decode_query);
+            return handle_json_new(&state, create_tab, &target_url, &client_host).await;
+        }
     }
 
     match http_request(state.upstream_port, method.as_str(), &path_and_query).await {
@@ -152,8 +170,13 @@ async fn handle_request(
     }
 }
 
-async fn handle_json_new(state: &ProxyState, target_url: &str, client_host: &str) -> Response {
-    match (state.create_tab)(target_url.to_string()).await {
+async fn handle_json_new(
+    state: &ProxyState,
+    create_tab: &TabCreator,
+    target_url: &str,
+    client_host: &str,
+) -> Response {
+    match create_tab(target_url.to_string()).await {
         Ok(created) => {
             let raw = serde_json::to_string(&created).unwrap_or_default();
             let body = rewrite_upstream_host(&raw, state.upstream_port, client_host);
@@ -235,6 +258,7 @@ where
 }
 
 async fn maybe_intercept_create_target(text: &str, state: &ProxyState) -> Option<String> {
+    let create_tab = state.create_tab.as_ref()?;
     let cmd = serde_json::from_str::<CdpCommand>(text).ok()?;
     if cmd.method.as_deref() != Some("Target.createTarget") {
         return None;
@@ -244,7 +268,7 @@ async fn maybe_intercept_create_target(text: &str, state: &ProxyState) -> Option
         .params
         .and_then(|p| p.url)
         .unwrap_or_else(|| "about:blank".to_string());
-    let reply = match (state.create_tab)(url).await {
+    let reply = match create_tab(url).await {
         Ok(created) => json!({ "id": id, "result": { "targetId": created.id } }),
         Err(err) => json!({ "id": id, "error": { "code": -32000, "message": err.to_string() } }),
     };

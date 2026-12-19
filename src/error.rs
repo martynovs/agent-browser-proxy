@@ -28,6 +28,14 @@ pub enum AbpError {
     #[error("no Chrome/Chromium binary found (set CHROME_PATH to override)")]
     ChromeNotFound,
 
+    /// No Firefox executable could be located.
+    #[error("no Firefox binary found (set FIREFOX_PATH to override)")]
+    FirefoxNotFound,
+
+    /// CLI flag combination is not supported for the chosen target or browser.
+    #[error("unsupported option: {0}")]
+    UnsupportedFlag(String),
+
     /// Upstream loopback HTTP request failed.
     #[error("HTTP error: {0}")]
     Http(String),

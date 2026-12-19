@@ -254,3 +254,36 @@ async fn proxy_handles_dead_upstream_gracefully() {
     }
     dead_proxy.stop();
 }
+
+#[tokio::test]
+async fn host_rewrite_proxy_passes_through_http_and_ws() {
+    let (up_port, up_task) = spawn_mock_upstream().await;
+    let mut proxy = crate::proxy::start_host_rewrite_proxy(0, up_port)
+        .await
+        .expect("start_host_rewrite_proxy");
+
+    // HTTP /json/version is forwarded with Host rewritten to upstream
+    let ver = http_request(proxy.port, "GET", "/json/version")
+        .await
+        .expect("version");
+    assert_eq!(ver.status, 200);
+
+    // WebSocket messages pass through untouched without intercepting Target.createTarget
+    let ws_url = format!("ws://127.0.0.1:{}/devtools/browser/mock", proxy.port);
+    let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url)
+        .await
+        .expect("ws connect");
+    ws.send(TungMsg::Text(
+        json!({"id": 1, "method": "Target.createTarget", "params": {"url": "https://a"}})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("send");
+    let reply = ws.next().await.expect("frame").expect("ok");
+    let text = reply.into_text().expect("text frame");
+    assert!(text.contains("Target.createTarget"));
+
+    proxy.stop();
+    up_task.abort();
+}

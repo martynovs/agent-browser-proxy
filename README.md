@@ -2,13 +2,13 @@
 
 **Share a live browser with your AI coding agents — even when they run on a headless remote VM.**
 
-[`agent-browser`](https://github.com/vercel-labs/agent-browser) is great for autonomous automation, but when an agent runs on a remote server over SSH you can't see the page, click through a flow, or open DevTools alongside it. `abp` runs the browser on **your** machine (desktop Chrome/Chromium or [`terminal-browser`](https://github.com/zenbu-labs/terminal-browser) in a terminal pane) and wires your agents into it over CDP so you and your agents look at and interact with the exact same tabs.
+When an AI coding agent uses [`agent-browser`](https://github.com/vercel-labs/agent-browser) on a remote server over SSH, its headless browser is invisible — you can't see the page, click through a flow, or open DevTools alongside it. `abp` runs the browser on **your** machine (desktop Chrome/Chromium, Firefox, or [`terminal-browser`](https://github.com/zenbu-labs/terminal-browser) in a terminal pane) and connects your agents to it over CDP / WebDriver BiDi so you and your agents share the exact same live tabs.
 
 ## What it solves
 
 - **Co-browse with remote agents:** Your agent drives tabs on your workstation over a reverse CDP tunnel (`127.0.0.1:9222` on the VM) while you watch live, take over with mouse/keyboard, sign in, or inspect DevTools — with zero browser RAM used on the VM.
-- **Remote dev servers just work:** Browser DNS and traffic route through SSH SOCKS5 to the VM, so `http://localhost:<port>` and `*.docker.localhost` (Traefik/Docker) open in your browser with no manual `-L` port forwarding.
-- **Multiple agents, multiple hosts:** Concurrent agents on the same VM pin separate tabs (`agent-browser --cdp 9222 --session <name> --pin-tab`); multiple VMs (`abp vm-a`, `abp vm-b`) and `abp local` run side by side without port collisions.
+- **Split-tunnel + zero `/etc/hosts`:** By default on remote hosts, only `localhost` / `*.localhost` (`127.0.0.1`, `::1`, `*.docker.localhost`) route through SSH SOCKS5 while all other internet traffic leaves your workstation directly. Add `--proxy-domain <pattern>` for remote-network hostnames or `--map-domain <pattern>` to resolve custom dev domains (e.g. `*.mydev.test`) to `127.0.0.1` on ports 80/443/any without editing `/etc/hosts`.
+- **Multiple agents, multiple instances, multiple hosts:** Concurrent agents share one browser with separate pinned tabs (`agent-browser --cdp 9222 --session <name> --pin-tab`), multiple browser instances can connect to the **same** VM on different ports (`abp my-vm --port 9222`, `abp my-vm --port 9223 --browser firefox`), and multiple VMs + `abp local` run side by side without collisions.
 - **Fixes `terminal-browser` tab creation:** Electron's offscreen CDP rejects `Target.createTarget`, breaking `--pin-tab` and `tab new`. `abp` shims `Target.createTarget` to `terminal-browser new-tab` automatically.
 
 ## Install
@@ -36,18 +36,24 @@ cargo build --release
 
 The first positional argument is the **target** where your coding agents run:
 
-- **`<ssh-host>`** (e.g. `my-vm`, `dev@build-box`) — any SSH host or `~/.ssh/config` alias. `abp` launches the browser on your workstation, routes all browser DNS & traffic through `<ssh-host>` (so `localhost:<port>` and `*.docker.localhost` resolve on the remote machine), and reverse-tunnels CDP to `<ssh-host>:9222`.
-- **`local`** — reserved keyword for agents running on the **same machine** as the browser. Skips SSH/SOCKS5 and exposes CDP directly on `127.0.0.1:<port>`.
+- **`<ssh-host>`** (e.g. `my-vm`, `dev@build-box`) — any SSH host or `~/.ssh/config` alias. `abp` launches the browser on your workstation, routes `localhost` / `*.localhost` (plus any `--proxy-domain` / `--map-domain`) through `<ssh-host>` while sending other traffic directly, and reverse-tunnels CDP / BiDi to `<ssh-host>:9222`.
+- **`local`** — reserved keyword for agents running on the **same machine** as the browser. Skips SSH and exposes CDP / BiDi directly on `127.0.0.1:<port>` (still supports `--map-domain`).
 
 ```bash
-# Remote SSH host with terminal-browser (default)
+# Remote SSH host with desktop Chrome / Chromium (default; proxies localhost + *.localhost)
 abp my-vm https://example.com
 
-# Remote SSH host with desktop Chrome / Chromium
-abp my-vm https://example.com --browser chrome
+# Also proxy remote-network domains and map custom dev domains to 127.0.0.1 (no /etc/hosts needed)
+abp my-vm --proxy-domain '*.corp.internal' --map-domain '*.mydev.test'
 
-# Local machine (no SSH tunnel)
-abp local https://example.com --browser chrome --port 9223
+# Remote SSH host with desktop Firefox (WebDriver BiDi)
+abp my-vm https://example.com --browser firefox --map-domain '*.mydev.test'
+
+# Remote SSH host with terminal-browser (in-terminal Kitty graphics)
+abp my-vm https://example.com --browser tb
+
+# Local machine (no SSH tunnel; optional --map-domain for local Traefik/Caddy)
+abp local https://example.com --port 9223 --map-domain '*.mydev.test'
 ```
 
 Then from any agent (on the remote SSH host or locally):
@@ -56,6 +62,8 @@ Then from any agent (on the remote SSH host or locally):
 agent-browser --cdp 9222 --session my-agent --pin-tab open http://localhost:5173
 agent-browser --cdp 9222 --session my-agent snapshot
 ```
+
+> **Firefox note:** `agent-browser --cdp 9222` speaks WebDriver BiDi directly to Firefox (`--remote-debugging-port`), with the same split-tunnel PAC, `--proxy-domain`, and `--map-domain` routing as Chrome. Omit `--pin-tab` with Firefox (it is CDP-only).
 
 ## Development
 

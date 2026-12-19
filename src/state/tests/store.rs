@@ -35,8 +35,12 @@ fn resolve_state_dir_handles_xdg_windows_and_posix() {
 fn sanitize_and_state_path() {
     assert_eq!(sanitize_host("user@my-box:22"), "user_my-box_22");
     assert_eq!(
-        state_path("user@my-box:22", Path::new("/state")),
-        Path::new("/state/user_my-box_22.json")
+        state_path("user@my-box:22", 9222, Path::new("/state")),
+        Path::new("/state/user_my-box_22-9222.json")
+    );
+    assert_eq!(
+        state_path("user@my-box:22", 9223, Path::new("/state")),
+        Path::new("/state/user_my-box_22-9223.json")
     );
 }
 
@@ -61,11 +65,13 @@ fn write_read_reuse_and_cleanup_lifecycle() {
         rex_window_id: None,
     };
     write_state(&state, dir.path()).expect("write_state");
-    let loaded = read_live_state("my-vm", dir.path(), |_| false, |_| true);
+    let loaded = read_live_state("my-vm", 9222, dir.path(), |_| false, |_| true);
     assert_eq!(loaded, Some(state));
+    // Distinct port on the same VM is a separate instance
+    assert!(read_live_state("my-vm", 9223, dir.path(), |_| true, |_| true).is_none());
 
-    remove_state("my-vm", dir.path());
-    assert!(read_live_state("my-vm", dir.path(), |_| true, |_| true).is_none());
+    remove_state("my-vm", 9222, dir.path());
+    assert!(read_live_state("my-vm", 9222, dir.path(), |_| true, |_| true).is_none());
 }
 
 #[test]
@@ -84,15 +90,15 @@ fn stale_pid_missing_tb_key_and_corrupt_json_are_removed() {
     };
     write_state(&tb_state, dir.path()).expect("write");
 
-    assert!(read_live_state("vm1", dir.path(), |k| k == "100-1", |_| true).is_some());
-    assert!(read_live_state("vm1", dir.path(), |_| false, |_| true).is_none());
-    assert!(!state_path("vm1", dir.path()).exists());
+    assert!(read_live_state("vm1", 9222, dir.path(), |k| k == "100-1", |_| true).is_some());
+    assert!(read_live_state("vm1", 9222, dir.path(), |_| false, |_| true).is_none());
+    assert!(!state_path("vm1", 9222, dir.path()).exists());
 
     write_state(&tb_state, dir.path()).expect("rewrite");
-    assert!(read_live_state("vm1", dir.path(), |_| true, |_| false).is_none());
-    assert!(!state_path("vm1", dir.path()).exists());
+    assert!(read_live_state("vm1", 9222, dir.path(), |_| true, |_| false).is_none());
+    assert!(!state_path("vm1", 9222, dir.path()).exists());
 
-    fs::write(state_path("broken", dir.path()), "{not-json").expect("corrupt");
-    assert!(read_live_state("broken", dir.path(), |_| true, |_| true).is_none());
-    assert!(!state_path("broken", dir.path()).exists());
+    fs::write(state_path("broken", 9222, dir.path()), "{not-json").expect("corrupt");
+    assert!(read_live_state("broken", 9222, dir.path(), |_| true, |_| true).is_none());
+    assert!(!state_path("broken", 9222, dir.path()).exists());
 }

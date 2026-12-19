@@ -18,19 +18,19 @@ pub struct HostState {
     pub pid: u32,
     /// Target SSH host or `"local"`.
     pub host: String,
-    /// Backend identifier (`"tb"` or `"chrome"`).
+    /// Backend identifier (`"tb"`, `"chrome"`, or `"firefox"`).
     pub browser: String,
-    /// Local CDP port on the workstation.
+    /// Local CDP / `BiDi` port on the workstation.
     pub local_port: u16,
-    /// CDP port exposed on the target host (or locally for `"local"`).
+    /// CDP / `BiDi` port exposed on the target host (or locally for `"local"`).
     pub remote_port: u16,
-    /// Optional local SOCKS5 port for remote Chrome tunneling.
+    /// Optional local SOCKS5 port for remote desktop browser tunneling.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub socks_port: Option<u16>,
     /// Optional `terminal-browser` instance key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub browser_key: Option<String>,
-    /// Upstream browser CDP port.
+    /// Upstream browser CDP / `BiDi` port.
     pub cdp_port: u16,
     /// Optional Rex window ID holding the terminal browser pane.
     pub rex_window_id: Option<String>,
@@ -49,7 +49,7 @@ pub fn sanitize_host(host: &str) -> String {
         .collect()
 }
 
-/// Resolve the OS-appropriate directory for `abp` state and Chrome profiles.
+/// Resolve the OS-appropriate directory for `abp` state and browser profiles.
 pub fn resolve_state_dir(
     os: &str,
     xdg_state_home: Option<&str>,
@@ -68,9 +68,9 @@ pub fn resolve_state_dir(
     home.join(".local").join("state").join("abp")
 }
 
-/// Compute the state file path for `host` inside `state_dir`.
-pub fn state_path(host: &str, state_dir: &Path) -> PathBuf {
-    state_dir.join(format!("{}.json", sanitize_host(host)))
+/// Compute the state file path for `(host, remote_port)` inside `state_dir`.
+pub fn state_path(host: &str, remote_port: u16, state_dir: &Path) -> PathBuf {
+    state_dir.join(format!("{}-{remote_port}.json", sanitize_host(host)))
 }
 
 /// Check whether `pid` currently refers to a live process.
@@ -97,18 +97,22 @@ pub fn is_pid_alive(pid: u32) -> bool {
 pub fn write_state(state: &HostState, state_dir: &Path) -> Result<()> {
     fs::create_dir_all(state_dir)?;
     let json = serde_json::to_string_pretty(state)?;
-    fs::write(state_path(&state.host, state_dir), format!("{json}\n"))?;
+    fs::write(
+        state_path(&state.host, state.remote_port, state_dir),
+        format!("{json}\n"),
+    )?;
     Ok(())
 }
 
-/// Remove the state file for `host`, ignoring missing files.
-pub fn remove_state(host: &str, state_dir: &Path) {
-    drop(fs::remove_file(state_path(host, state_dir)));
+/// Remove the state file for `(host, remote_port)`, ignoring missing files.
+pub fn remove_state(host: &str, remote_port: u16, state_dir: &Path) {
+    drop(fs::remove_file(state_path(host, remote_port, state_dir)));
 }
 
-/// Read the state file for `host`, removing and returning `None` if stale or corrupt.
+/// Read the state file for `(host, remote_port)`, removing and returning `None` if stale or corrupt.
 pub fn read_live_state<F, P>(
     host: &str,
+    remote_port: u16,
     state_dir: &Path,
     has_browser_key: F,
     pid_alive: P,
@@ -117,7 +121,7 @@ where
     F: FnOnce(&str) -> bool,
     P: FnOnce(u32) -> bool,
 {
-    let file = state_path(host, state_dir);
+    let file = state_path(host, remote_port, state_dir);
     let raw = fs::read_to_string(&file).ok()?;
     let Ok(state) = serde_json::from_str::<HostState>(&raw) else {
         drop(fs::remove_file(&file));
@@ -127,7 +131,7 @@ where
         drop(fs::remove_file(&file));
         return None;
     }
-    if state.browser != "chrome" {
+    if state.browser == "tb" {
         let live = state.browser_key.as_deref().is_some_and(has_browser_key);
         if !live {
             drop(fs::remove_file(&file));
