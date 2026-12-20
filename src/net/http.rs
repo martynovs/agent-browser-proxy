@@ -46,10 +46,53 @@ pub async fn http_request(port: u16, method: &str, path: &str) -> Result<HttpRes
         "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
     );
     stream.write_all(req.as_bytes()).await?;
-
-    let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).await?;
+    let buf = read_http_response(&mut stream).await?;
     parse_http_response(&buf)
+}
+
+async fn read_http_response(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = find_header_end(&buf) {
+            break pos;
+        }
+        let n = stream.read(&mut tmp).await?;
+        if n == 0 {
+            return Ok(buf);
+        }
+        buf.extend_from_slice(tmp.get(..n).unwrap_or_default());
+    };
+    if let Some(content_len) = parse_content_length(buf.get(..header_end).unwrap_or_default()) {
+        let target = header_end + content_len;
+        if buf.len() < target {
+            let mut rest = vec![0u8; target - buf.len()];
+            stream.read_exact(&mut rest).await?;
+            buf.extend_from_slice(&rest);
+        }
+        buf.truncate(target);
+    } else {
+        stream.read_to_end(&mut buf).await?;
+    }
+    Ok(buf)
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|pos| pos + 4)
+}
+
+fn parse_content_length(head: &[u8]) -> Option<usize> {
+    let text = String::from_utf8_lossy(head);
+    for line in text.lines().skip(1) {
+        if let Some((name, val)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("content-length") {
+                return val.trim().parse::<usize>().ok();
+            }
+        }
+    }
+    None
 }
 
 /// Parse a raw HTTP/1.1 response buffer into [`HttpResponse`].

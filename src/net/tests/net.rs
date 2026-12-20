@@ -82,4 +82,28 @@ async fn free_port_probing_wait_and_http_request() {
     assert_eq!(res.status, 200);
     assert_eq!(res.body, "{\"ok\":true}");
     srv.await.expect("srv");
+
+    // Keep-alive server with Content-Length split across writes (like Chrome DevTools) + empty EOF
+    let ka_listener = TcpListener::bind("127.0.0.1:0").await.expect("bind ka");
+    let ka_port = ka_listener.local_addr().expect("ka addr").port();
+    let ka_srv = tokio::spawn(async move {
+        let (mut s1, _) = ka_listener.accept().await.expect("s1");
+        let mut b = [0u8; 512];
+        drop(s1.read(&mut b).await);
+        drop(
+            s1.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+                .await,
+        );
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        drop(s1.write_all(b"hello").await);
+        // Keep socket alive briefly to verify client doesn't wait for EOF
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let (s2, _) = ka_listener.accept().await.expect("s2");
+        drop(s2);
+    });
+    let ka_res = http_request(ka_port, "GET", "/").await.expect("ka");
+    assert_eq!(ka_res.body, "hello");
+    let _ = http_request(ka_port, "GET", "/").await.expect_err("eof");
+    ka_srv.await.expect("ka_srv");
 }

@@ -36,6 +36,10 @@ For AI coding agents (run on the target: the remote SSH VM, or locally for `abp 
        agent-browser --cdp 9222 --session <name> snapshot
        agent-browser --cdp 9222 --session <name> click @e12
      Omit `--pin-tab` when connected to `--browser firefox` (CDP-only).
+     To display a custom persistent `[<label>]` + colored dot on the tab across reloads:
+       Chrome/tb: --cdp 'ws://127.0.0.1:9222/devtools/browser?label=<name>'
+       Firefox:   --cdp 'ws://127.0.0.1:9222/session?label=<name>'
+     (Without `?label=`, abp auto-labels tabs as `[agent-1]`, `[agent-2]`, ...)
   3. On remote VMs, `localhost:<port>` and `*.localhost` route to the VM automatically
      (no `-L` port forwarding needed); all other traffic leaves the workstation directly.
   4. Multiple instances per VM are supported via distinct `--port <N>` values;

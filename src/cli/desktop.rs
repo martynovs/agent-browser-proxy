@@ -38,11 +38,8 @@ pub(crate) async fn launch_desktop_real(
     } else {
         Some(get_free_port()?)
     };
-    let local_port = if is_local {
-        args.port
-    } else {
-        get_free_port()?
-    };
+    let browser_port = get_free_port()?;
+    let proxy_bind_port = if is_local { args.port } else { 0 };
     let kind = if is_firefox { "firefox" } else { "chrome" };
     let bin = resolve_desktop_bin(rt, is_firefox)?;
     let profile_dir = state_dir.join(format!(
@@ -54,14 +51,9 @@ pub(crate) async fn launch_desktop_real(
     let local_rdp_port = allocate_firefox_rdp(is_firefox, is_local).await?;
     let extra_forward = local_rdp_port.map(|l_rdp| (firefox_remote_rdp_port(args.port), l_rdp));
 
-    let mut bidi_proxy = if is_firefox && !is_local {
-        Some(start_host_rewrite_proxy(0, local_port).await?)
-    } else {
-        None
-    };
-    let tunnel_target_port = bidi_proxy.as_ref().map_or(local_port, |p| p.port);
-    let mut tunnel =
-        spawn_ssh_tunnel(rt, args, socks_port, tunnel_target_port, extra_forward).await?;
+    let mut cdp_proxy = start_host_rewrite_proxy(proxy_bind_port, browser_port).await?;
+    let local_port = cdp_proxy.port;
+    let mut tunnel = spawn_ssh_tunnel(rt, args, socks_port, local_port, extra_forward).await?;
 
     let (pac_url, mut shim) = setup_desktop_proxy(args, socks_port).await?;
     if is_firefox {
@@ -73,7 +65,7 @@ pub(crate) async fn launch_desktop_real(
     let launch_args = build_desktop_args(
         is_firefox,
         &profile_dir,
-        local_port,
+        browser_port,
         local_rdp_port,
         pac_url.as_deref(),
         args.url.as_deref(),
@@ -101,7 +93,7 @@ pub(crate) async fn launch_desktop_real(
             remote_port: args.port,
             socks_port,
             browser_key: None,
-            cdp_port: local_port,
+            cdp_port: browser_port,
             rex_window_id: None,
         },
         &state_dir,
@@ -120,9 +112,7 @@ pub(crate) async fn launch_desktop_real(
     if let Some(ref mut handle) = shim {
         handle.stop();
     }
-    if let Some(ref mut proxy) = bidi_proxy {
-        proxy.stop();
-    }
+    cdp_proxy.stop();
     kill_child(&mut tunnel).await;
     remove_state(&args.target, args.port, &state_dir);
     Ok(code)

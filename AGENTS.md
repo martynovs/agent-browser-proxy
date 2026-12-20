@@ -28,7 +28,7 @@
 - **Organize by domain under `src/`:**
   - `src/cli/` — `clap` argument parsing (`args.rs`), runtime dispatch (`run.rs`), desktop browser lifecycle (`desktop.rs`), and `terminal-browser` lifecycle (`tb.rs`)
   - `src/browser/` — Chrome (`chrome.rs`), Firefox (`firefox.rs`), and `terminal-browser` (`terminal.rs`) discovery and arg builders
-  - `src/proxy/` — Axum HTTP + WebSocket CDP proxy (`cdp.rs`), split-tunnel PAC generator (`pac.rs`), and local SOCKS5 domain-mapping shim (`socks.rs`)
+  - `src/proxy/` — Axum HTTP + WebSocket CDP/`BiDi` proxy (`cdp.rs`), persistent tab label injection (`label.rs`), split-tunnel PAC generator (`pac.rs`), and local SOCKS5 domain-mapping shim (`socks.rs`)
   - `src/net/` — loopback TCP port helpers (`ports.rs`) and minimal HTTP/1.1 client (`http.rs`, zero TLS deps)
   - `src/state/` — OS-independent state directory and per-host session state (`store.rs`)
   - `src/error.rs` — typed `AbpError` enum (`thiserror`)

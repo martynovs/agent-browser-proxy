@@ -63,6 +63,18 @@ agent-browser --cdp 9222 --session my-agent --pin-tab open http://localhost:5173
 agent-browser --cdp 9222 --session my-agent snapshot
 ```
 
+To show a custom persistent `[<label>]` title prefix and colored-dot favicon on the tab (surviving full page reloads and navigations across Chrome, Firefox, and `terminal-browser`):
+
+```bash
+# Chrome / terminal-browser
+agent-browser --cdp 'ws://127.0.0.1:9222/devtools/browser?label=wrq-ui' --session wrq-ui --pin-tab open http://localhost:5173
+
+# Firefox (WebDriver BiDi)
+agent-browser --cdp 'ws://127.0.0.1:9222/session?label=wrq-ui' --session wrq-ui open http://localhost:5173
+```
+
+Without `?label=`, `abp` auto-labels tabs as `[agent-1]`, `[agent-2]`, etc.
+
 > **Firefox note:** `agent-browser --cdp 9222` speaks WebDriver BiDi directly to Firefox (`--remote-debugging-port`), with the same split-tunnel PAC, `--proxy-domain`, and `--map-domain` routing as Chrome. Omit `--pin-tab` with Firefox (it is CDP-only).
 
 ## Development
